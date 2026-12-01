@@ -109,7 +109,22 @@ function showLoginError(t){const e=$('loginError');e.textContent=t;e.style.displ
 function setBusy(btn,busy,label){const b=$(btn);if(!b)return;b.disabled=busy;if(busy){b.dataset.label=b.textContent;b.textContent='กำลังดำเนินการ...';}else b.textContent=label||b.dataset.label||b.textContent;}
 function showPwPanel(on){$('loginForm').style.display=on?'none':'block';$('pwPanel').style.display=on?'block':'none';document.querySelector('.login-tabs').style.display=on?'none':'grid';if(on){$('newPw').value='';$('newPw2').value='';$('newPw').focus();}}
 // gas() with an error callback so the login button never stays stuck
-function api(action,args){return new Promise((resolve,reject)=>{fetch(API_BASE_URL,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,args:args||[]}),credentials:'omit'}).then(async r=>{const raw=await r.text();let p;try{p=JSON.parse(raw)}catch(e){throw new Error('ระบบหลังบ้านตอบกลับไม่ถูกต้อง (HTTP '+r.status+')')}if(!r.ok||!p.ok)throw new Error(p.error||('API error: '+r.status));resolve(p.data)}).catch(e=>reject(e.message==='Failed to fetch'?new Error('เชื่อมต่อระบบไม่ได้ กรุณาตรวจสอบอินเทอร์เน็ตแล้วลองใหม่'):e))})}
+async function api(action,args){
+ const body=JSON.stringify({action,args:args||[]});
+ for(let attempt=1;attempt<=2;attempt++){
+  const ctl=new AbortController(),timer=setTimeout(()=>ctl.abort(),30000);
+  try{
+   const r=await fetch(API_BASE_URL,{method:'POST',headers:{'Content-Type':'application/json'},body,credentials:'omit',signal:ctl.signal});
+   const raw=await r.text();let p;try{p=JSON.parse(raw)}catch(e){throw new Error('ระบบหลังบ้านตอบกลับไม่ถูกต้อง (HTTP '+r.status+')')}
+   if(!r.ok||!p.ok)throw new Error(p.error||('API error: '+r.status));
+   return p.data;
+  }catch(e){
+   const network=e.name==='AbortError'||e.message==='Failed to fetch';
+   if(network&&attempt<2){showToast('ระบบตอบช้า กำลังลองใหม่...');continue;}
+   throw network?new Error(e.name==='AbortError'?'ระบบตอบช้าเกินไป กรุณาลองใหม่อีกครั้ง':'เชื่อมต่อระบบไม่ได้ กรุณาตรวจสอบอินเทอร์เน็ตแล้วลองใหม่'):e;
+  }finally{clearTimeout(timer);}
+ }
+}
 async function submitLogin(){
  const id=$('loginId').value.trim(),pw=$('loginPassword').value;if(!id||!pw)return;
  showLoginError('');setBusy('loginSubmit',true);
@@ -154,12 +169,12 @@ async function loadMyAssessments(){
   if(!d.items.length){root.innerHTML='<div class="card empty">ยังไม่มีแบบทดสอบสำหรับคุณในขณะนี้<br>หากเข้าร่วมอบรมแล้วแต่ไม่พบรายการ กรุณาติดต่อ HRD</div>';return;}
   d.items.forEach(it=>{
    const c=document.createElement('div');c.className='acard';
-   const h=document.createElement('h3');h.textContent=it.courseName;const m=document.createElement('div');m.className='muted';m.textContent='รอบอบรม '+it.sessionId+(it.sessionDate?' · '+it.sessionDate:'');c.append(h,m);
+   const h=document.createElement('h3');h.textContent='📘 '+it.courseName;const m=document.createElement('div');m.className='muted';m.textContent='รอบอบรม '+it.sessionId+(it.sessionDate?' · '+it.sessionDate:'');c.append(h,m);
    it.stages.forEach(st=>{
     const row=document.createElement('div');row.className='stagerow';const l=document.createElement('div');const b=document.createElement('b');b.textContent=STAGE_TH[st.stage]||st.stage;const sub=document.createElement('div');sub.className='muted';
     l.append(b,sub);row.appendChild(l);
     if(st.status==='DONE'){sub.textContent='ส่งแล้ว';const s=document.createElement('span');s.className='status';s.textContent='✓ ทำแล้ว';row.appendChild(s);}
-    else if(st.status==='OPEN'){sub.textContent=st.questionCount+' ข้อ'+(st.duration?' · ประมาณ '+st.duration+' นาที':'');const btn=document.createElement('button');btn.className='btn primary';btn.textContent='เริ่มทำ';btn.onclick=()=>startAssessment(it.sessionId,st.stage,btn);row.appendChild(btn);}
+    else if(st.status==='OPEN'){sub.textContent=st.questionCount+' ข้อ'+(st.duration?' · ประมาณ '+st.duration+' นาที':'');const btn=document.createElement('button');btn.className='btn primary';btn.textContent='เริ่มทำ';btn.onclick=()=>startAssessment(it.sessionId,st.stage,btn,it.courseName);row.appendChild(btn);}
     else{sub.textContent='ยังไม่เปิดให้ทำ';const s=document.createElement('span');s.className='status pending';s.textContent='ยังไม่เปิด';row.appendChild(s);}
     c.appendChild(row);
    });
@@ -167,13 +182,13 @@ async function loadMyAssessments(){
   });
  }catch(e){root.innerHTML='';const d=document.createElement('div');d.className='card empty';d.textContent=e.message;root.appendChild(d);if(/Session หมดอายุ/.test(e.message))setTimeout(logoutApp,1500);}
 }
-async function startAssessment(sessionId,stage,btn){
+async function startAssessment(sessionId,stage,btn,courseName){
  btn.disabled=true;btn.textContent='กำลังเปิด...';
- try{const r=await api('employeeStartAssessment',[authToken,sessionId,stage]);openAssessment(r.assessmentToken);}
+ try{const r=await api('employeeStartAssessment',[authToken,sessionId,stage]);openAssessment(r.assessmentToken,courseName,stage);}
  catch(e){showToast(e.message);btn.disabled=false;btn.textContent='เริ่มทำ';}
 }
-async function openAssessment(token){
- assessmentToken=token;$('myAssessments').style.display='none';$('quizArea').style.display='block';$('quizQuestions').innerHTML='<div class="empty">กำลังโหลดข้อสอบ...</div>';$('quizSubmitBtn').style.display='none';
+async function openAssessment(token,courseName,stage){
+ assessmentToken=token;$('quizTitle').textContent=courseName||'แบบทดสอบ';$('quizStage').textContent=stage?(STAGE_TH[stage]||stage).toUpperCase():'';$('quizDesc').textContent='';$('quizProgress').style.width='0%';$('myAssessments').style.display='none';$('quizArea').style.display='block';$('quizQuestions').innerHTML='<div class="empty">กำลังโหลดข้อสอบ...</div>';$('quizSubmitBtn').style.display='none';
  try{renderQuiz(await api('getAssessmentQuestions',[token]));}
  catch(e){$('quizQuestions').innerHTML='';const d=document.createElement('div');d.className='notice';d.textContent=e.message;$('quizQuestions').appendChild(d);}
 }
