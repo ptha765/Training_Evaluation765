@@ -66,7 +66,7 @@ function go(page){document.querySelectorAll('.page').forEach(x=>x.classList.remo
 document.querySelectorAll('.nav').forEach(b=>b.addEventListener('click',()=>go(b.dataset.page)));
 function showToast(t){const el=document.getElementById('toast');el.textContent=t;el.style.display='block';setTimeout(()=>el.style.display='none',3500)}
 // GitHub Pages frontend -> Cloudflare Worker proxy -> Google Apps Script API
-const API_BASE_URL = 'https://REPLACE-WITH-YOUR-CLOUDFLARE-WORKER-URL';
+const API_BASE_URL = 'https://training-evaluation765.pattamapanee-tha.workers.dev';
 async function gas(action,args,ok){
   if(!API_BASE_URL || API_BASE_URL.includes('REPLACE-WITH')){
     showToast('ยังไม่ได้ตั้งค่า API_BASE_URL ใน Index.html'); if(ok) ok(null); return;
